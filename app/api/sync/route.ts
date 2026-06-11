@@ -17,6 +17,8 @@ interface FootballDataMatch {
   status: string;
   utcDate: string;
   venue?: string | null;
+  group?: string | null; // Tambahan properti grup dari API
+  stage: string;        // Tambahan properti stage dari API
   score?: {
     fullTime?: {
       home: number | null;
@@ -79,6 +81,9 @@ export async function GET() {
       if (match.status === 'FINISHED') appStatus = 'Finished';
       if (match.status === 'IN_PLAY' || match.status === 'PAUSED') appStatus = 'Live';
 
+      // Normalisasi teks nama grup agar lebih cantik dibaca di UI
+      const cleanGroup = match.group ? match.group.replace('GROUP_', 'Grup ') : null;
+
       await supabase.from('matches').insert({
         id: `00000000-0000-0000-0000-${String(i + 1).padStart(12, '0')}`,
         home_team_id: home.id,
@@ -87,7 +92,9 @@ export async function GET() {
         stadium: match.venue || 'TBD',
         status: appStatus,
         home_score: match.score?.fullTime?.home ?? 0,
-        away_score: match.score?.fullTime?.away ?? 0
+        away_score: match.score?.fullTime?.away ?? 0,
+        group: cleanGroup, // Masuk ke kolom baru
+        stage: match.stage  // Masuk ke kolom baru
       });
       inserted++;
     }
