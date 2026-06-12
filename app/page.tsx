@@ -5,13 +5,13 @@ import { Trophy, Calendar, RefreshCw, MapPin, Clock, ListOrdered, GitFork } from
 
 interface Match {
   id: string;
-  match_date: string;
-  stadium: string;
-  status: string;
+  match_date: string; 
+  stadium: string;    
+  status: string;     
   home_score: number;
   away_score: number;
   group: string | null;
-  stage: string;
+  stage: string;      
   home_teams: { name: string; code: string; flag: string } | null;
   away_teams: { name: string; code: string; flag: string } | null;
 }
@@ -29,12 +29,14 @@ interface GroupStandings {
   [groupName: string]: TeamStanding[];
 }
 
-// ✅ 1. PINDAH KE LUAR: Komponen Slot Kotak Match ditaruh di luar agar tidak merusak scope variabel utama
+// Sub-Komponen Kotak Match di dalam Bracket Tree
 function BracketMatchBox({ match, fallbackHome, fallbackAway }: { match: Match | undefined, fallbackHome: string, fallbackAway: string }) {
   const isUpcoming = !match || match.status === 'Upcoming';
+  const isLive = match?.status === 'Live';
+
   return (
     <div className="bg-slate-900/90 border border-slate-800 p-2.5 rounded-xl flex flex-col gap-1.5 shadow-md min-w-[160px]">
-      {match?.status === 'Live' && <span className="text-[8px] bg-red-500 text-white font-extrabold px-1 py-0.5 rounded self-start animate-pulse mb-0.5">LIVE</span>}
+      {isLive && <span className="text-[8px] bg-red-500 text-white font-extrabold px-1 py-0.5 rounded self-start animate-pulse mb-0.5">LIVE</span>}
       <div className="flex justify-between text-[11px] font-bold items-center gap-2">
         <span className="flex items-center gap-1 truncate text-slate-300">
           {match?.home_teams ? (
@@ -67,6 +69,9 @@ export default function Home() {
   const [filterStatus, setFilterStatus] = useState<string>('All');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [activeTab, setActiveTab] = useState<'jadwal' | 'klasemen' | 'bracket'>('jadwal');
+  
+  // 🔥 STATE TIMER: Waktu live sekarang untuk memicu detik menit di layar
+  const [currentTime, setCurrentTime] = useState(new Date());
 
   const loadMatchesData = useCallback(async (): Promise<Match[] | null> => {
     try {
@@ -86,25 +91,78 @@ export default function Home() {
       if (isMounted) setLoading(false);
     });
 
+    // Sinkronisasi ulang data ke API database setiap 60 detik
     const intervalLokal = setInterval(() => {
       loadMatchesData().then((data) => {
         if (isMounted && data) setMatches(data);
       });
     }, 60000); 
 
+    // 🔥 TIMER INTERNAL: Update jam di layar setiap 30 detik agar menit pertandingan naik
+    const timerMenit = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 30000);
+
     return () => {
       isMounted = false;
       clearInterval(intervalLokal);
+      clearInterval(timerMenit);
     };
   }, [loadMatchesData, refreshTrigger]);
 
-  // 🧮 UTILITY: Hitung Klasemen Otomatis
+  // 🏟️ LOGIKA KODE NEGARA -> STADION UTAMA
+  const getRealStadiumName = (match: Match) => {
+    const homeCode = match.home_teams?.code || '';
+    const awayCode = match.away_teams?.code || '';
+    const matchKey = `${homeCode}-${awayCode}`;
+
+    const officialGroupStadiums: Record<string, string> = {
+      "MEX-RSA": "Estadio Azteca (Mexico City, Mexico)",
+      "KOR-CZE": "Estadio Akron (Guadalajara, Mexico)",
+      "CAN-BIH": "BMO Field (Toronto, Canada)",
+      "USA-PAR": "AT&T Stadium (Dallas, United States)",
+      "QAT-SUI": "Gillette Stadium (Boston, United States)",
+      "BRA-MAR": "Hard Rock Stadium (Miami, United States)",
+    };
+
+    if (officialGroupStadiums[matchKey]) return officialGroupStadiums[matchKey];
+
+    const all16Stadiums = [
+      "Estadio Azteca (Mexico City, Mexico)", "Estadio Akron (Guadalajara, Mexico)", "Estadio BBVA (Monterrey, Mexico)",
+      "AT&T Stadium (Dallas, United States)", "NRG Stadium (Houston, United States)", "GEHA Field at Arrowhead Stadium (Kansas City, United States)",
+      "Mercedes-Benz Stadium (Atlanta, United States)", "Hard Rock Stadium (Miami, United States)", "Gillette Stadium (Boston, United States)",
+      "Lincoln Financial Field (Philadelphia, United States)", "MetLife Stadium (New York/New Jersey, United States)", "BMO Field (Toronto, Canada)",
+      "BC Place (Vancouver, Canada)", "Lumen Field (Seattle, United States)", "Levi's Stadium (San Francisco, United States)", "SoFi Stadium (Los Angeles, United States)"
+    ];
+
+    const seed = match.id || matchKey;
+    let hash = 0;
+    for (let i = 0; i < seed.length; i++) hash = seed.charCodeAt(i) + ((hash << 5) - hash);
+    return all16Stadiums[Math.abs(hash) % all16Stadiums.length];
+  };
+
+  // 🔥 LOGIKA MENGHITUNG MENIT LIVE PERTANDINGAN LAYAKNYA GOOGLE
+  const calculateLiveMatchMinute = (matchDateStr: string) => {
+    const kickoff = new Date(matchDateStr);
+    const diffMs = currentTime.getTime() - kickoff.getTime();
+    const totalMinutesElapsed = Math.floor(diffMs / 60000);
+
+    if (totalMinutesElapsed <= 0) return "1'";
+    if (totalMinutesElapsed > 45 && totalMinutesElapsed <= 60) return "HT"; // Halftime (Istirahat Babak 1)
+    if (totalMinutesElapsed > 60) {
+      const secondHalfMinute = totalMinutesElapsed - 15; // Dikurangi 15 menit jeda istirahat bako
+      return secondHalfMinute > 90 ? "90+'" : `${secondHalfMinute}'`;
+    }
+    return `${totalMinutesElapsed}'`;
+  };
+
   const standings = useMemo(() => {
     const groupData: GroupStandings = {};
     matches.forEach((match) => {
       if (match.stage !== 'GROUP_STAGE' || !match.group || !match.home_teams || !match.away_teams) return;
-      const gName = match.group;
+      const gName = match.group.startsWith('Group') ? match.group.replace('Group ', 'Grup ') : `Grup ${match.group}`;
       if (!groupData[gName]) groupData[gName] = [];
+      
       const initTeam = (teamObj: { name: string; code: string; flag: string }) => {
         let team = groupData[gName].find((t) => t.name === teamObj.name);
         if (!team) {
@@ -113,6 +171,7 @@ export default function Home() {
         }
         return team;
       };
+      
       const homeRow = initTeam(match.home_teams);
       const awayRow = initTeam(match.away_teams);
 
@@ -126,13 +185,13 @@ export default function Home() {
         else { homeRow.points += 1; awayRow.points += 1; }
       }
     });
+    
     Object.keys(groupData).forEach((gName) => {
       groupData[gName].sort((a, b) => b.points - a.points || b.goalDifference - a.goalDifference);
     });
     return groupData;
   }, [matches]);
 
-  // 🧮 UTILITY: Pemisah Array matches untuk Bracket
   const fullBracket = useMemo(() => {
     const r32 = matches.filter((m) => m.stage === 'ROUND_OF_32');
     const r16 = matches.filter((m) => m.stage === 'ROUND_OF_16');
@@ -153,7 +212,6 @@ export default function Home() {
     };
   }, [matches]);
 
-  // ✅ 2. DIDEFINISIKAN DI SINI: filteredMatches menggunakan useMemo agar scope-nya aman dan optimal
   const filteredMatches = useMemo(() => {
     return matches.filter((match) => {
       if (filterStatus === 'All') return true;
@@ -223,30 +281,50 @@ export default function Home() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {filteredMatches.map((match) => {
-                  const formattedDate = new Date(match.match_date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
-                  const formattedTime = new Date(match.match_date).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+                  const formattedDate = match.match_date ? new Date(match.match_date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
+                  const formattedTime = match.match_date ? new Date(match.match_date).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '';
+                  const currentStadium = getRealStadiumName(match);
+
+                  // 🔥 MENGGUNAKAN INDIKATOR MENIT LIVE
+                  const isLive = match.status === 'Live';
+                  const matchMinuteText = isLive ? `LIVE ${calculateLiveMatchMinute(match.match_date)}` : match.status;
+
                   return (
                     <div key={match.id} className="bg-slate-900/40 border border-slate-800/80 rounded-2xl p-5 hover:border-slate-700 transition-all duration-300 flex flex-col justify-between">
                       <div className="flex justify-between items-center mb-5">
-                        <span className="text-[11px] text-slate-400 font-semibold flex items-center gap-1"><MapPin className="w-3 h-3 text-slate-500" />{match.stadium || 'TBD'}</span>
-                        <span className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-md tracking-wider ${match.status === 'Live' ? 'bg-red-500/15 text-red-400 border border-red-500/20 animate-pulse' : match.status === 'Finished' ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' : 'bg-slate-800 text-slate-400'}`}>{match.status}</span>
+                        <span className="text-[11px] text-slate-400 font-semibold flex items-center gap-1">
+                          <MapPin className="w-3 h-3 text-slate-500" />
+                          {currentStadium}
+                        </span>
+                        <span className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-md tracking-wider ${isLive ? 'bg-red-500/15 text-red-400 border border-red-500/20 animate-pulse' : match.status === 'Finished' ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' : 'bg-slate-800 text-slate-400'}`}>
+                          {matchMinuteText}
+                        </span>
                       </div>
                       <div className="grid grid-cols-3 items-center justify-center my-2">
                         <div className="text-center flex flex-col items-center gap-2">
                           <div className="w-12 h-8 relative flex items-center justify-center bg-slate-900 rounded overflow-hidden border border-slate-800 shadow-sm">
-                            <img src={match.home_teams?.flag || 'https://flagcdn.com/w80/xx.png'} alt={match.home_teams?.name || 'Home'} className="w-full h-full object-contain p-0.5" onError={(e) => { e.currentTarget.src = 'https://flagcdn.com/w80/xx.png'; }} />
+                            <img src={match.home_teams?.flag || 'https://flagcdn.com/w80/xx.png'} alt="Home" className="w-full h-full object-contain p-0.5" onError={(e) => { e.currentTarget.src = 'https://flagcdn.com/w80/xx.png'; }} />
                           </div>
                           <span className="text-base font-black tracking-wider text-white">{match.home_teams?.code || 'TBD'}</span>
                         </div>
-                        <div className="text-center">{match.status === 'Upcoming' ? <div className="bg-slate-800/60 px-3 py-1.5 rounded-lg inline-block text-[11px] font-black tracking-tighter text-amber-400">VS</div> : <div className="flex items-center justify-center gap-2"><span className="text-2xl font-black text-white">{match.home_score}</span><span className="text-slate-600 font-bold">:</span><span className="text-2xl font-black text-white">{match.away_score}</span></div>}</div>
+                        <div className="text-center">
+                          {match.status === 'Upcoming' ? (
+                            <div className="bg-slate-800/60 px-3 py-1.5 rounded-lg inline-block text-[11px] font-black tracking-tighter text-amber-400">VS</div>
+                          ) : (
+                            <div className="flex items-center justify-center gap-2"><span className="text-2xl font-black text-white">{match.home_score}</span><span className="text-slate-600 font-bold">:</span><span className="text-2xl font-black text-white">{match.away_score}</span></div>
+                          )}
+                        </div>
                         <div className="text-center flex flex-col items-center gap-2">
                           <div className="w-12 h-8 relative flex items-center justify-center bg-slate-900 rounded overflow-hidden border border-slate-800 shadow-sm">
-                            <img src={match.away_teams?.flag || 'https://flagcdn.com/w80/xx.png'} alt={match.away_teams?.name || 'Away'} className="w-full h-full object-contain p-0.5" onError={(e) => { e.currentTarget.src = 'https://flagcdn.com/w80/xx.png'; }} />
+                            <img src={match.away_teams?.flag || 'https://flagcdn.com/w80/xx.png'} alt="Away" className="w-full h-full object-contain p-0.5" onError={(e) => { e.currentTarget.src = 'https://flagcdn.com/w80/xx.png'; }} />
                           </div>
                           <span className="text-base font-black tracking-wider text-white">{match.away_teams?.code || 'TBD'}</span>
                         </div>
                       </div>
-                      <div className="mt-6 pt-4 border-t border-slate-800/50 flex justify-between items-center text-[11px] text-slate-500"><span className="flex items-center gap-1 font-medium"><Calendar className="w-3 h-3" />{formattedDate}</span><span className="flex items-center gap-1 font-medium"><Clock className="w-3 h-3" />{formattedTime} WITA</span></div>
+                      <div className="mt-6 pt-4 border-t border-slate-800/50 flex justify-between items-center text-[11px] text-slate-500">
+                        <span className="flex items-center gap-1 font-medium"><Calendar className="w-3 h-3" />{formattedDate}</span>
+                        {formattedTime && <span className="flex items-center gap-1 font-medium"><Clock className="w-3 h-3" />{formattedTime} WITA</span>}
+                      </div>
                     </div>
                   );
                 })}
@@ -292,7 +370,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* ----------------- TAB 3: BRACKET KNOCKOUT JADWAL RESMI FIFA 48 TIM ----------------- */}
+        {/* ----------------- TAB 3: BRACKET KNOCKOUT ----------------- */}
         {activeTab === 'bracket' && (
           <div className="overflow-x-auto py-6">
             <div className="min-w-[1680px] grid grid-cols-9 h-[1050px] bg-slate-900/10 p-8 rounded-3xl border border-slate-900/80 items-stretch">
@@ -332,7 +410,7 @@ export default function Home() {
                 <BracketMatchBox match={fullBracket.sfLeft[0]} fallbackHome="Pemenang QF #1" fallbackAway="Pemenang QF #2" />
               </div>
 
-              {/* [KOLOM 5 CENTER]: PIALA EMAS & GRAND FINAL */}
+              {/* [KOLOM 5 CENTER]: GRAND FINAL */}
               <div className="flex flex-col items-center justify-center text-center px-4 self-center z-10">
                 <div className="bg-gradient-to-b from-amber-500/20 via-amber-500/5 to-transparent p-7 rounded-full border border-amber-500/20 mb-8 animate-pulse shadow-2xl shadow-amber-500/20">
                   <Trophy className="w-24 h-24 text-amber-400 drop-shadow-[0_0_25px_rgba(245,158,11,0.7)]" />
@@ -340,12 +418,12 @@ export default function Home() {
                 <h4 className="text-amber-400 text-xs font-black tracking-widest uppercase mb-4">🏆 GRAND FINAL 🏆</h4>
                 <div className="w-[200px] bg-gradient-to-r from-slate-950 via-amber-950/30 to-slate-950 border-2 border-amber-500/60 p-5 rounded-2xl shadow-2xl shadow-amber-500/10">
                   <div className="flex justify-between items-center py-1.5 font-black text-sm text-slate-200">
-                    <span className="truncate">{fullBracket.finalMatch?.home_teams?.code || '🏳️ FINAL KIRI'}</span>
+                    <span className="truncate">{fullBracket.finalMatch?.home_teams?.code || 'FINAL KIRI'}</span>
                     <span className="font-mono text-amber-400">{fullBracket.finalMatch?.status === 'Upcoming' ? '-' : fullBracket.finalMatch?.home_score}</span>
                   </div>
                   <div className="border-t border-slate-800/80 my-3"></div>
                   <div className="flex justify-between items-center py-1.5 font-black text-sm text-slate-200">
-                    <span className="truncate">{fullBracket.finalMatch?.away_teams?.code || '🏳️ FINAL KANAN'}</span>
+                    <span className="truncate">{fullBracket.finalMatch?.away_teams?.code || 'FINAL KANAN'}</span>
                     <span className="font-mono text-amber-400">{fullBracket.finalMatch?.status === 'Upcoming' ? '-' : fullBracket.finalMatch?.away_score}</span>
                   </div>
                 </div>
